@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<script src="https://unpkg.com/tesseract.js@v2.1.0/dist/tesseract.min.js"></script>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>تطبيق جباية ريتا الذكي ⚡</title>
+    <style>
+        :root { --whatsapp-green: #25d366; --whatsapp-dark: #075e54; --bg: #ece5dd; }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background-color: var(--bg); margin: 0; padding: 10px; }
+        .header { background: var(--whatsapp-dark); color: white; padding: 15px; border-radius: 10px; text-align: center; margin-bottom: 10px; }
+        .card { background: white; border-radius: 10px; padding: 15px; margin-bottom: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); border-right: 5px solid #ccc; position: relative; }
+        .card.done { border-right-color: var(--whatsapp-green); background-color: #f1fff0; }
+        .name { font-weight: bold; font-size: 1.1em; color: #333; }
+        .key-code { color: #0288d1; font-weight: bold; font-size: 0.9em; }
+        .details { font-size: 0.85em; color: #666; margin-top: 5px; }
+        .btn-read { background: var(--whatsapp-green); color: white; border: none; padding: 8px 15px; border-radius: 5px; float: left; cursor: pointer; font-weight: bold; }
+        
+        /* Modal */
+        .modal { display: none; position: fixed; z-index: 100; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); }
+        .modal-content { background: white; margin: 20% auto; padding: 20px; width: 80%; border-radius: 15px; text-align: center; }
+        .modal input { width: 90%; padding: 10px; font-size: 1.5em; margin: 10px 0; border: 2px solid var(--whatsapp-dark); border-radius: 8px; text-align: center; }
+        .btn-save { background: var(--whatsapp-dark); color: white; border: none; padding: 12px; width: 100%; border-radius: 8px; font-size: 1.1em; cursor: pointer; }
+        .btn-whatsapp { background: #25d366; color: white; border: none; padding: 10px; border-radius: 5px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h3 id="headerTitle">نظام القراءات الميدانية</h3>
+    <p id="stats">يرجى تحميل ملف الجولة</p>
+    <button id="waButton" class="btn-whatsapp" onclick="sendWhatsApp()" style="display:none;">📲 إرسال النتائج عبر واتساب</button>
+</div>
+
+<div id="uploadArea" style="background:white; padding:20px; border-radius:10px; text-align:center; border:2px dashed #999;">
+    <input type="file" id="fileInput" accept=".json" onchange="loadJSON(event)">
+    <p>اختر ملف JSON الجولة</p>
+</div>
+
+<input type="text" id="searchInput" placeholder="ابحث بالاسم أو رقم العداد..." onkeyup="search()" style="width:100%; padding:12px; margin:10px 0; border-radius:20px; border:1px solid #ccc; box-sizing: border-box;">
+
+<div id="list"></div>
+
+<div id="readingModal" class="modal">
+<div style="margin-top:10px; border: 2px dashed var(--whatsapp-dark); padding: 10px; border-radius: 10px;">
+    <label>📸 القراءة الذكية (OCR):</label>
+    <input type="file" id="ocrInput" accept="image/*" capture="camera" style="display:none;" onchange="processOCR(event)">
+    <button onclick="document.getElementById('ocrInput').click()" style="background:#ff9800; color:white; border:none; padding:12px; border-radius:8px; width:100%; font-weight:bold; margin-top:5px;">
+        قراءة العداد بالكاميرا 👁️
+    </button>
+    <div id="ocrStatus" style="font-size:0.8em; color:blue; margin-top:5px; display:none;">جاري تحليل الصورة...</div>
+</div>
+<div style="margin-top:10px;">
+    <input type="file" id="cameraInput" accept="image/*" capture="camera" style="display:none;" onchange="previewImage(event)">
+    <button onclick="document.getElementById('cameraInput').click()" style="background:#0288d1; color:white; border:none; padding:10px; border-radius:8px; width:100%;">
+        📸 تصوير العداد (اختياري)
+    </button>
+</div>
+<img id="capturedPhoto" style="width:100%; margin-top:10px; display:none; border-radius:8px; border:1px solid #ddd;">
+    <div class="modal-content">
+        <h3 id="m_name">اسم المشترك</h3>
+        <p>السابقة: <span id="m_old" style="font-weight:bold; color:red;">0</span></p>
+        <input type="number" id="m_input" placeholder="أدخل الحالية">
+        <button class="btn-save" onclick="confirmSave()">حفظ ✅</button>
+        <button onclick="closeModal()" style="background:none; border:none; color:grey; margin-top:10px;">إلغاء</button>
+    </div>
+</div>
+
+<script>
+async function processOCR(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const status = document.getElementById('ocrStatus');
+    status.style.display = 'block';
+    status.innerText = "⚡ جاري المعالجة السريعة...";
+
+    // 1. تصغير الصورة وتحويلها للأبيض والأسود (لزيادة السرعة 5 أضعاف)
+    const img = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    
+    // تصغير العرض لـ 500 بكسل فقط (كافي جداً للأرقام)
+    const scale = 500 / img.width;
+    canvas.width = 500;
+    canvas.height = img.height * scale;
+    
+    ctx.filter = 'grayscale(100%) contrast(150%)'; // تحسين الوضوح للـ OCR
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const optimizedImage = canvas.toDataURL('image/jpeg', 0.7);
+
+    // 2. تشغيل المحرك فقط على الأرقام (Whitelist Numbers)
+    Tesseract.recognize(
+        optimizedImage,
+        'eng',
+        { 
+            logger: m => console.log(m.progress),
+            // إجبار المحرك على البحث عن أرقام فقط (هذا يسرع العملية جداً)
+            tessedit_char_whitelist: '0123456789' 
+        }
+    ).then(({ data: { text } }) => {
+        const numbers = text.replace(/[^0-9]/g, '');
+        if (numbers) {
+            document.getElementById('m_input').value = numbers;
+            status.innerText = "✅ تم القنص بنجاح!";
+        } else {
+            status.innerText = "❌ لم تنجح القراءة، حاول تقريب الكاميرا.";
+        }
+    });
+}
+function previewImage(event) {
+    const reader = new FileReader();
+    reader.onload = function() {
+        const output = document.getElementById('capturedPhoto');
+        output.src = reader.result;
+        output.style.display = 'block';
+        
+        // حفظ الصورة (Base64) في بيانات المشترك
+        const c = customers.find(x => x.SUB_ID === currentId);
+        c.PHOTO_DATA = reader.result; 
+    };
+    reader.readAsDataURL(event.target.files[0]);
+}
+    let customers = [];
+    let currentId = null;
+
+    function loadJSON(event) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            customers = JSON.parse(e.target.result).map(c => ({...c, NEW_VAL: null, DONE: false}));
+            document.getElementById('uploadArea').style.display = 'none';
+            document.getElementById('waButton').style.display = 'block'; // إظهار الزر بعد التحميل
+            render();
+        };
+        reader.readAsText(event.target.files[0]);
+    }
+
+    function render(data = customers) {
+        const listDiv = document.getElementById('list');
+        listDiv.innerHTML = '';
+        const doneCount = customers.filter(c => c.DONE).length;
+        document.getElementById('stats').innerText = `تم إنجاز ${doneCount} من أصل ${customers.length}`;
+        
+        data.forEach(c => {
+            const div = document.createElement('div');
+            div.className = `card ${c.DONE ? 'done' : ''}`;
+            div.innerHTML = `
+                <button class="btn-read" onclick="openModal(${c.SUB_ID})">${c.DONE ? 'تعديل' : 'قراءة'}</button>
+                <div class="name">${c.NAME}</div>
+                <div class="key-code">🔑 ${c.KEY_CODE}</div>
+                <div class="details">
+                    عداد: ${c.METER} | القوة: ${c.POWER}<br>
+                    <strong>سابق: ${c.OLD_INX}</strong> 
+                    ${c.DONE ? ` | <span style="color:green">حالية: ${c.NEW_VAL}</span>` : ''}
+                </div>
+            `;
+            listDiv.appendChild(div);
+        });
+    }
+
+    function openModal(id) {
+        currentId = id;
+        const c = customers.find(x => x.SUB_ID === id);
+        document.getElementById('m_name').innerText = c.NAME;
+        document.getElementById('m_old').innerText = c.OLD_INX;
+        document.getElementById('m_input').value = c.NEW_VAL || '';
+        document.getElementById('readingModal').style.display = 'block';
+    }
+
+    function closeModal() { document.getElementById('readingModal').style.display = 'none'; }
+
+    function confirmSave() {
+        const newVal = parseFloat(document.getElementById('m_input').value);
+        const c = customers.find(x => x.SUB_ID === currentId);
+        if (newVal >= c.OLD_INX) {
+            c.NEW_VAL = newVal;
+            c.DONE = true;
+            closeModal();
+            render();
+        } else { alert("القراءة الحالية يجب أن تكون أكبر!"); }
+    }
+
+    function sendWhatsApp() {
+        const finished = customers.filter(c => c.DONE);
+        if (finished.length === 0) { alert("لا توجد قراءات!"); return; }
+
+        let message = `نتائج جولة: ${finished[0].CBG_CODE}%0A`;
+        finished.forEach(c => {
+            message += `${c.METER}: ${c.NEW_VAL}%0A`; // رسالة مختصرة وسريعة
+        });
+
+        window.open(`https://wa.me/?text=${message}`, '_blank');
+    }
+
+    function search() {
+        const txt = document.getElementById('searchInput').value.toLowerCase();
+        const filtered = customers.filter(c => c.NAME.toLowerCase().includes(txt) || c.METER.includes(txt));
+        render(filtered);
+    }
+</script>
+</body>
+</html>
